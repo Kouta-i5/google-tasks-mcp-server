@@ -110,7 +110,7 @@ claude mcp add google-tasks \
 | --- | --- |
 | `list-tasks` | タスクを一覧する。期限・更新日時での絞り込みに対応 |
 | `get-task` | タスク 1 件を取得する |
-| `create-task` | タスクを作成する。`parent` 指定でサブタスクになる |
+| `create-task` | タスクを作成する。`parent` 指定でサブタスクになる。期限を省略すると今日の日付になる |
 | `update-task` | タスクを部分更新する（指定した項目のみ変更） |
 | `complete-task` | 完了・未完了を切り替える |
 | `move-task` | 並べ替え、サブタスク化、別リストへの移動 |
@@ -120,6 +120,7 @@ claude mcp add google-tasks \
 ### 仕様上の注意
 
 - **期限に時刻は保存されない。** `due` は RFC 3339 で渡すが、Google Tasks は日付部分のみ保持する
+- **`create-task` は期限を省略すると今日になる。** 期限のないタスクは Google カレンダーの ToDo リストに出ず、見落としやすいため。「今日」は日本時間で決める。期限なしで作るには `noDue: true` を渡す
 - **完了タスクの取得には `showHidden` が要る。** `showCompleted: true` だけでは他クライアントで完了したタスクが返らないため、本サーバーは `showCompleted: true` のとき `showHidden` を自動で補う
 - **`clear-completed-tasks` は削除ではない。** 非表示になるだけで、`showHidden: true` で取得できる
 - **期限フィルタは「指定日を含む」に補正している。** Google Tasks API の `dueMax` は日付単位で排他的で、当日 23:59:59 を渡しても当日期限のタスクが 1 件も返らない（翌日 0 時を渡す必要がある）。直感に反するため、本サーバーは `dueMin` / `dueMax` を日付境界に正規化し、どちらも指定日を含む挙動に揃えている

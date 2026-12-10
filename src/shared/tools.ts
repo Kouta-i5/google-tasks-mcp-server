@@ -56,6 +56,24 @@ const dueDescription =
   "期限。RFC 3339 形式（例: 2026-08-30T00:00:00.000Z）。" +
   "Google Tasks は日付部分のみ保持し、時刻は無視される。";
 
+/** 「今日」を決めるタイムゾーン。利用者は日本にいる。Worker は UTC で動くため明示が要る。 */
+const DEFAULT_TIME_ZONE = "Asia/Tokyo";
+
+/**
+ * 今日（DEFAULT_TIME_ZONE での日付）を、Google Tasks の期限の形式で返す。
+ * Google Tasks は期限の日付部分だけを保持するので、UTC の 0 時として渡す。
+ */
+export function todayDue(now: Date = new Date()): string {
+  // en-CA は YYYY-MM-DD 形式で日付を返す
+  const date = new Intl.DateTimeFormat("en-CA", {
+    timeZone: DEFAULT_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+  return `${date}T00:00:00.000Z`;
+}
+
 export function registerTools(server: McpServer, getApi: TasksApiProvider): void {
   // ---------- タスクリスト ----------
 
@@ -191,19 +209,36 @@ export function registerTools(server: McpServer, getApi: TasksApiProvider): void
     "create-task",
     {
       title: "タスク作成",
-      description: "タスクを作成する。parent を指定するとサブタスクになる。",
+      description:
+        "タスクを作成する。parent を指定するとサブタスクになる。" +
+        "期限を省略すると今日（日本時間）の日付で作成する。" +
+        "期限なしで作るのは、利用者が日付なしを明示したときだけにし、そのときは noDue を true にする。",
       inputSchema: {
         tasklist: tasklistArg,
         title: z.string().min(1).describe("タスクのタイトル"),
         notes: z.string().optional().describe("メモ・詳細"),
-        due: z.string().optional().describe(dueDescription),
+        due: z.string().optional().describe(`${dueDescription}省略すると今日（日本時間）の日付になる。`),
+        noDue: z
+          .boolean()
+          .optional()
+          .describe("true にすると期限なしで作成する。利用者が日付なしを明示したときだけ使う。"),
         parent: z.string().optional().describe("親タスクの ID。指定するとサブタスクとして作成する。"),
         previous: z.string().optional().describe("直前に置くタスクの ID。省略するとリストの先頭に入る。"),
       },
     },
-    async ({ tasklist, title, notes, due, parent, previous }) =>
+    async ({ tasklist, title, notes, due, noDue, parent, previous }) =>
       run(async () => {
-        const task = await (await getApi()).insertTask(tasklist, { title, notes, due }, { parent, previous });
+        if (noDue && due !== undefined) {
+          throw new Error("due と noDue: true は同時に指定できません。");
+        }
+        // 利用者は Google カレンダーの ToDo リストでタスクを見ている。
+        // 期限のないタスクはカレンダーに出ず忘れられるため、指定がなければ今日にする。
+        const effectiveDue = noDue ? undefined : (due ?? todayDue());
+        const task = await (await getApi()).insertTask(
+          tasklist,
+          { title, notes, due: effectiveDue },
+          { parent, previous },
+        );
         return ok(compactTask(task));
       }),
   );
