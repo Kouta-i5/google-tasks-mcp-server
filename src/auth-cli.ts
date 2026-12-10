@@ -11,7 +11,12 @@ import { spawn } from "node:child_process";
 import type { AddressInfo } from "node:net";
 import { readClientSecret, saveToken } from "./auth.js";
 import { tokenPath } from "./config.js";
-import { buildAuthUrl, exchangeCode, TASKS_SCOPE } from "./shared/google-oauth.js";
+import {
+  buildAuthUrl,
+  describeRefreshTokenExpiry,
+  exchangeCode,
+  TASKS_SCOPE,
+} from "./shared/google-oauth.js";
 
 /** OS ごとの既定ブラウザで URL を開く。失敗しても致命的ではない。 */
 function openBrowser(url: string): void {
@@ -95,8 +100,18 @@ async function authorize(): Promise<void> {
             access_token: token.access_token,
             scope: token.scope,
             expiry_date: Date.now() + token.expires_in * 1000,
+            // 期限付きかどうかを後から確かめられるように残す
+            ...(token.refresh_token_expires_in !== undefined
+              ? { refresh_token_expiry_date: Date.now() + token.refresh_token_expires_in * 1000 }
+              : {}),
           });
           console.log(`認証が完了しました。トークンを保存しました: ${tokenPath()}`);
+          const expiryWarning = describeRefreshTokenExpiry(token);
+          if (expiryWarning) {
+            console.warn(`\n警告: ${expiryWarning}`);
+          } else {
+            console.log("リフレッシュトークンに期限はありません。");
+          }
           resolve();
         })
         .catch(reject)

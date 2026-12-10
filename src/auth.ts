@@ -18,6 +18,11 @@ export interface StoredToken {
   access_token?: string;
   scope?: string;
   expiry_date?: number;
+  /**
+   * リフレッシュトークンの失効日時（ミリ秒）。Google が期限を返したときだけ入る。
+   * この項目がなければ、期限のないトークンを受け取れている。
+   */
+  refresh_token_expiry_date?: number;
 }
 
 /**
@@ -81,6 +86,10 @@ export async function createTasksApi(): Promise<TasksApi> {
     clientId,
     clientSecret,
     refreshToken: saved.refresh_token,
+    // 起動中のサーバーは古いトークンを持ち続けるため、認証し直したあとは再起動が要る
+    reauthHint:
+      "プロジェクトディレクトリで `npm run auth` を実行して認証し直し、" +
+      "MCP サーバーを再起動してください（Claude Code なら /mcp から再接続）。",
     // リフレッシュ時は refresh_token が含まれないことがあるため、既存の値とマージする
     onRefresh: (token: TokenResponse) =>
       saveToken({

@@ -22,6 +22,8 @@ Google 公式の Workspace MCP サーバー群（Gmail / Calendar / Drive など
 - **Google API は `fetch` のみで叩く。** `@googleapis/tasks` と `google-auth-library` はいずれも Node 依存で Workers では動かない。実行時依存は `@modelcontextprotocol/sdk` と `zod` だけ
 - **リモート版は Google のトークンを Claude に渡さない。** 本人確認は Google に委譲するが、得たリフレッシュトークンは Worker 側の暗号化された props に保管し、Claude には自前発行のトークンのみを渡す
 - **リモート版は利用者を 1 アカウントに限定する。** 公開エンドポイントになるため、`ALLOWED_EMAIL` と一致しない相手は認可しない
+- **リモート版は Claude 以外のクライアントを登録させない。** 動的クライアント登録で受け付けるリダイレクト先は、Claude のコールバック（`https://claude.ai/api/mcp/auth_callback` と `https://claude.com/api/mcp/auth_callback`）だけ。任意のリダイレクト先を許すと、細工したリンクを利用者に開かせるだけで、認可コードを第三者のサーバーに送らせられるため
+- **認可の state はブラウザに結び付ける。** `/authorize` で state を Cookie に入れ、`/callback` で URL の state と一致しなければ止める。第三者が途中まで進めた認可の URL を開かされても、認可が完了しない
 
 ## セットアップ
 
@@ -31,7 +33,10 @@ Google 公式の Workspace MCP サーバー群（Gmail / Calendar / Drive など
 2. [Credentials](https://console.cloud.google.com/apis/credentials) で **OAuth 2.0 クライアント ID** を作成する。アプリケーションの種類は **デスクトップアプリ**
    - デスクトップアプリ型は任意のループバックポートをリダイレクト先にできるため、リダイレクト URI の登録は不要
 3. JSON をダウンロードする（`client_secret_xxx.json`）
-4. OAuth 同意画面が「テスト」ステータスの場合、自分の Google アカウントをテストユーザーに追加する
+4. [Google Auth Platform → 対象（Audience）](https://console.cloud.google.com/auth/audience) で、公開ステータスを **本番環境** にする
+   - **「テスト」のままだと、リフレッシュトークンが 7 日で切れる。** 7 日ごとに認証し直すことになる
+   - 審査を受けていないアプリなので、認証のときに「Google はこのアプリを確認していません」と出る。「詳細」から先に進めばよい
+   - 「本番環境」にする前に発行したトークンは、7 日の期限が付いたまま。公開したあとに認証し直す
 
 ### 2. ビルド
 
@@ -49,6 +54,8 @@ GOOGLE_TASKS_CLIENT_SECRET_PATH=~/path/to/client_secret_xxx.json npm run auth
 ```
 
 トークンは `~/.config/google-tasks-mcp-server/token.json` に権限 `0600` で保存される。以降はリフレッシュトークンで自動更新されるため、この作業は初回のみ。
+
+Google が期限付きのリフレッシュトークンを返したときは、警告を表示し、token.json に `refresh_token_expiry_date` を残す。この項目がなければ、期限のないトークンを受け取れている。
 
 ### 4. MCP クライアントに登録
 
@@ -175,6 +182,8 @@ npx wrangler dev --port 8787 --local
 
 - **Google のリダイレクト URI の反映には時間がかかる。** 保存直後は `redirect_uri_mismatch` になることがある。数分待つ
 - **Cloudflare は既定の User-Agent が Python のリクエストを 403 で弾く。** スクリプトから叩く場合は User-Agent を明示する
+- **OAuth 同意画面が「テスト」だと、約 7 日でつながらなくなる。** Google のリフレッシュトークンが 7 日で切れ、`invalid_grant` が返る。本番環境に公開してから接続し直す（[GCP の準備](#1-gcp-の準備) を参照）。期限付きのトークンを受け取ったときは、Claude に戻る前に警告ページを出す
+- **`@cloudflare/workers-oauth-provider` には既定の期限がある。** Claude に渡すリフレッシュトークンは 30 日、自動登録したクライアントは 90 日で切れ、どちらも使っても延びない。本サーバーは `worker/index.ts` で両方を `undefined` にして期限をなくしている。この設定は、変更をデプロイしたあとに接続したものから効く
 
 ## 開発
 

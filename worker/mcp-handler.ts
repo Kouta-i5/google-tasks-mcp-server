@@ -31,6 +31,7 @@ export default {
         clientId: env.GOOGLE_CLIENT_ID,
         clientSecret: env.GOOGLE_CLIENT_SECRET,
         refreshToken: props.googleRefreshToken,
+        reauthHint: "claude.ai の 設定 → コネクタで、このコネクタを接続し直してください。",
       }),
     );
     registerTools(server, async () => api);

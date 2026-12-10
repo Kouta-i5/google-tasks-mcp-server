@@ -16,8 +16,40 @@ export interface TokenResponse {
   access_token: string;
   expires_in: number;
   refresh_token?: string;
+  /**
+   * リフレッシュトークンの有効期間（秒）。期限がある場合だけ Google が返す。
+   * OAuth 同意画面の公開ステータスが「テスト」だと 604799（7 日）が付く。
+   */
+  refresh_token_expires_in?: number;
   scope?: string;
   token_type?: string;
+}
+
+/** トークンエンドポイントのエラー。OAuth のエラーコード（invalid_grant など）を保持する。 */
+export class GoogleTokenError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string | undefined,
+    message: string,
+  ) {
+    super(message);
+    this.name = "GoogleTokenError";
+  }
+}
+
+/**
+ * リフレッシュトークンに期限が付いていれば、その旨の警告文を返す。期限がなければ null。
+ * 期限付きのまま使い続けると、ある日突然 invalid_grant で動かなくなるため、接続の時点で知らせる。
+ */
+export function describeRefreshTokenExpiry(token: TokenResponse): string | null {
+  if (token.refresh_token_expires_in === undefined) return null;
+  const days = Math.round(token.refresh_token_expires_in / 86400);
+  const expiresAt = new Date(Date.now() + token.refresh_token_expires_in * 1000);
+  return (
+    `このリフレッシュトークンは約 ${days} 日で切れます（${expiresAt.toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })} まで）。` +
+    "GCP の OAuth 同意画面（Google Auth Platform →「対象」）の公開ステータスが「テスト」のままだと、" +
+    "トークンは 7 日で切れます。「本番環境」に公開してから、もう一度接続してください。"
+  );
 }
 
 export function buildAuthUrl(params: {
@@ -53,7 +85,17 @@ async function postToken(body: Record<string, string>): Promise<TokenResponse> {
   });
   const text = await response.text();
   if (!response.ok) {
-    throw new Error(`Google のトークンエンドポイントがエラーを返しました (${response.status}): ${text}`);
+    let code: string | undefined;
+    try {
+      code = (JSON.parse(text) as { error?: string }).error;
+    } catch {
+      // JSON でない応答はコードなしとして扱う
+    }
+    throw new GoogleTokenError(
+      response.status,
+      code,
+      `Google のトークンエンドポイントがエラーを返しました (${response.status}): ${text}`,
+    );
   }
   return JSON.parse(text) as TokenResponse;
 }
@@ -111,12 +153,27 @@ export function createAccessTokenProvider(params: {
   clientId: string;
   clientSecret: string;
   refreshToken: string;
+  /** リフレッシュトークンが無効になったとき、利用者に示す接続し直しの手順。 */
+  reauthHint: string;
   onRefresh?: (token: TokenResponse) => void | Promise<void>;
 }): () => Promise<string> {
   let cached: { token: string; expiresAt: number } | null = null;
   return async () => {
     if (cached && Date.now() < cached.expiresAt) return cached.token;
-    const token = await refreshAccessToken(params);
+    let token: TokenResponse;
+    try {
+      token = await refreshAccessToken(params);
+    } catch (error) {
+      if (error instanceof GoogleTokenError && error.code === "invalid_grant") {
+        throw new Error(
+          "Google のリフレッシュトークンが無効になりました（期限切れか、アクセス権の取り消し）。\n" +
+            `${params.reauthHint}\n` +
+            "繰り返し約 7 日で切れる場合は、GCP の OAuth 同意画面の公開ステータスが「テスト」のままになっていないか確認してください。",
+          { cause: error },
+        );
+      }
+      throw error;
+    }
     cached = { token: token.access_token, expiresAt: Date.now() + (token.expires_in - 60) * 1000 };
     await params.onRefresh?.(token);
     return cached.token;
